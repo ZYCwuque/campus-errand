@@ -1,0 +1,36 @@
+﻿/* 主题色 - 亮黄为主色调 */
+$primary-color: #FFC300;
+$primary-light: #FFF3CD;
+$primary-gradient: linear-gradient(135deg, #FFC300 0%, #FFB000 100%);
+$success-color: #34c759;
+$warning-color: #FF9500;
+$danger-color: #FF6B6B;
+$info-color: #999999;
+
+/* 辅助色 */
+$accent-orange: #FF9500;
+$accent-pink: #E8447E;
+
+/* 文字颜色 */
+$text-primary: #333333;
+$text-secondary: #666666;
+$text-hint: #999999;
+
+/* 背景色 */
+$bg-page: #F5F5F5;
+$bg-card: #FFFFFF;
+$bg-input: #F8F8F8;
+
+/* 圆角 */
+$radius-sm: 8rpx;
+$radius-md: 12rpx;
+$radius-lg: 16rpx;
+$radius-xl: 20rpx;
+$radius-round: 44rpx;
+
+/* 间距 */
+$spacing-xs: 8rpx;
+$spacing-sm: 16rpx;
+$spacing-md: 20rpx;
+$spacing-lg: 30rpx;
+$spacing-xl: 40rpx;

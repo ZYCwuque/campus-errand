@@ -1,0 +1,27 @@
+{
+  "name": "campus-errand-miniprogram",
+  "version": "1.0.0",
+  "description": "校园跑腿代取系统 - 微信小程序版",
+  "scripts": {
+    "dev:mp-weixin": "cross-env UNI_INPUT_DIR=. uni -p mp-weixin",
+    "build": "npm run build:mp-weixin",
+    "build:mp-weixin": "cross-env UNI_INPUT_DIR=. uni build -p mp-weixin && node -e \"require('fs').cpSync('static','dist/build/mp-weixin/static',{recursive:true})\" && node scripts/fix-wx-project-config.cjs && node -e \"var fs=require('fs'),p='dist';fs.readdirSync(p).forEach(function(d){if(d!=='build')fs.rmSync(p+'/'+d,{recursive:true,force:true})})\""
+  },
+  "dependencies": {
+    "echarts": "^6.1.0",
+    "pinia": "^2.1.0",
+    "vue": "^3.4.0"
+  },
+  "devDependencies": {
+    "@dcloudio/types": "^3.4.0",
+    "@dcloudio/uni-app": "3.0.0-alpha-5010220260604001",
+    "@dcloudio/uni-cli-shared": "3.0.0-alpha-5010220260604001",
+    "@dcloudio/uni-components": "3.0.0-alpha-5010220260604001",
+    "@dcloudio/uni-mp-weixin": "3.0.0-alpha-5010220260604001",
+    "@dcloudio/vite-plugin-uni": "3.0.0-alpha-5010220260604001",
+    "cross-env": "^10.1.0",
+    "sass": "^1.69.0",
+    "typescript": "~5.3.0",
+    "vite": "5.2.8"
+  }
+}
