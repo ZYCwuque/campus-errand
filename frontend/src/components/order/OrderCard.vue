@@ -23,6 +23,7 @@ const props = defineProps<{
   runnerEligible?: boolean
   runnerIneligibleReason?: string
   orderEligibility?: RunnerEligibility
+  pendingOrderIds?: Record<number, boolean>
 }>()
 
 const taskTypeTheme: Record<string, 'success' | 'warning' | 'info' | 'danger'> = {
@@ -64,6 +65,7 @@ const poolAcceptReason = computed(() => {
   return ''
 })
 const poolCanAccept = computed(() => props.mode !== 'pool' || !poolAcceptReason.value)
+const orderPending = computed(() => Boolean(props.pendingOrderIds?.[props.order.id]))
 const routeCheckType = computed(() => {
   if (!props.orderEligibility) return 'info'
   if (!props.orderEligibility.eligible) return 'danger'
@@ -171,20 +173,26 @@ defineEmits<{
 
     <div class="order-actions" v-if="mode === 'pool'">
       <el-button @click="$emit('view-detail', order)">查看详情</el-button>
-      <el-button type="primary" :disabled="!poolCanAccept" :title="poolAcceptReason" @click="$emit('accept', order)">立即接单</el-button>
+      <el-button
+        type="primary"
+        :disabled="!poolCanAccept || orderPending"
+        :loading="orderPending"
+        :title="orderPending ? '订单操作处理中，请稍候' : poolAcceptReason"
+        @click="$emit('accept', order)"
+      >立即接单</el-button>
     </div>
 
     <div class="order-actions" v-else>
-      <el-button v-if="(order.status === 'PENDING' && isRequester) || (order.status === 'ACCEPTED' && isRequester) || (order.status === 'ACCEPTED' && isRunner)" type="danger" plain @click="$emit('cancel', order)">
+      <el-button v-if="(order.status === 'PENDING' && isRequester) || (order.status === 'ACCEPTED' && isRequester) || (order.status === 'ACCEPTED' && isRunner)" type="danger" plain :disabled="orderPending" @click="$emit('cancel', order)">
         {{ order.status === 'ACCEPTED' && isRunner ? '取消接单' : '取消订单' }}
       </el-button>
-      <el-button v-if="order.status === 'ACCEPTED' && isRunner" type="primary" @click="$emit('pickup', order)">
+      <el-button v-if="order.status === 'ACCEPTED' && isRunner" type="primary" :disabled="orderPending" @click="$emit('pickup', order)">
         {{ isHelpOrder ? '开始处理' : '标记已取件' }}
       </el-button>
-      <el-button v-if="order.status === 'PICKED_UP' && isRunner" type="primary" @click="$emit('deliver', order)">
+      <el-button v-if="order.status === 'PICKED_UP' && isRunner" type="primary" :disabled="orderPending" @click="$emit('deliver', order)">
         {{ isHelpOrder ? '标记完成' : '标记已送达' }}
       </el-button>
-      <el-button v-if="order.status === 'DELIVERED' && isRequester" type="success" @click="$emit('complete', order)">确认完成</el-button>
+      <el-button v-if="order.status === 'DELIVERED' && isRequester" type="success" :disabled="orderPending" @click="$emit('complete', order)">确认完成</el-button>
       <el-button v-if="order.status === 'COMPLETED'" @click="$emit('rate', order)">评价</el-button>
       <el-button v-if="canDispute(order)" type="danger" plain @click="$emit('dispute', order)">投诉</el-button>
       <el-button @click="$emit('view-detail', order)">详情</el-button>

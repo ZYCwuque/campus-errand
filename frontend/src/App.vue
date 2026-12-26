@@ -85,6 +85,7 @@ import { useOrderActions } from './composables/useOrderActions'
 import { useOrders } from './composables/useOrders'
 import { navByRole, orderPresets } from './utils/constants'
 import { formatMoney } from './utils/format'
+import { OrderActionCancelledError } from './utils/orderActionGuard'
 import { isHelpLikeOrder } from './utils/orderStatus'
 import AdminDashboardView from './views/AdminDashboardView.vue'
 import HomeView from './views/HomeView.vue'
@@ -273,7 +274,8 @@ const { taskPool, myOrders, filteredMyOrders } = useOrders(
   poolAreaFilter,
   poolLocationTypeFilter,
 )
-const { confirmAction } = useOrderActions(loadData)
+const { confirmAction, runAction, pendingOrderIds } = useOrderActions(refreshAfterOrderAction)
+const actionProofPending = computed(() => Boolean(actionProofDialog.order && pendingOrderIds[actionProofDialog.order.id]))
 
 onMounted(() => {
   if (currentUser.value) {
@@ -816,6 +818,23 @@ async function openNotificationRelated(item: NotificationItem) {
   await openOrderDetail(order)
 }
 
+async function confirmDialogOrCancel(title: string, message: string) {
+  try {
+    await ElMessageBox.confirm(message, title, {
+      type: 'warning',
+      confirmButtonText: '确认',
+      cancelButtonText: '取消',
+    })
+  } catch (error) {
+    if (error === 'cancel') throw new OrderActionCancelledError()
+    if (error === 'close') {
+      ElMessage.info('操作已取消')
+      throw new OrderActionCancelledError()
+    }
+    throw error
+  }
+}
+
 async function acceptTask(order: ErrandOrder) {
   // 接单前先使用资格状态做友好提示；后端仍会进行强校验。
   if (!currentUser.value) return
@@ -828,14 +847,16 @@ async function acceptTask(order: ErrandOrder) {
     ElMessage.warning(orderEligibility.reason || '该任务不满足顺路接单规则')
     return
   }
-  const runnerLocation = await getRunnerCurrentPosition(true)
-  if (!runnerLocation) return
-  await confirmAction(
-    '确认接单',
-    isHelpLikeOrder(order) ? '确认接单后，请按学生诉求及时处理。' : '确认接单后，请及时完成取件和送达。',
-    () => acceptOrder(order.id, currentUser.value!.id, runnerLocation),
-    '接单成功',
-  )
+  // 从点击开始同步占用该订单，定位、确认弹窗和接口请求期间都不允许重复进入。
+  await runAction(order.id, async () => {
+    const runnerLocation = await getRunnerCurrentPosition(true)
+    if (!runnerLocation) throw new OrderActionCancelledError()
+    await confirmDialogOrCancel(
+      '确认接单',
+      isHelpLikeOrder(order) ? '确认接单后，请按学生诉求及时处理。' : '确认接单后，请及时完成取件和送达。',
+    )
+    return acceptOrder(order.id, currentUser.value!.id, runnerLocation)
+  }, '接单成功')
 }
 
 function cancelRuleHint(order: ErrandOrder): string {
@@ -864,23 +885,25 @@ async function requestCancelOrder(order: ErrandOrder) {
     ElMessage.warning(isHelpLikeOrder(order) ? '任务已开始处理，请通过投诉处理' : '跑腿员已取件，请通过投诉处理')
     return
   }
-  try {
-    const { value } = await ElMessageBox.prompt(cancelRuleHint(order), '取消订单', {
-      inputType: 'textarea',
-      inputPlaceholder: '请填写取消原因（必填）',
-      inputValidator: (v) => (v && v.trim().length > 0 ? true : '取消原因不能为空'),
-      confirmButtonText: '确认取消',
-      cancelButtonText: '返回',
-      type: 'warning',
-    })
-    await cancelOrder(order.id, currentUser.value.id, value.trim())
-    ElMessage.success('订单取消处理成功')
-    await loadData()
-  } catch (error) {
-    if (error !== 'cancel') {
-      ElMessage.error(error instanceof Error ? error.message : '取消失败')
+  const operatorId = currentUser.value.id
+  await runAction(order.id, async () => {
+    let reason = ''
+    try {
+      const { value } = await ElMessageBox.prompt(cancelRuleHint(order), '取消订单', {
+        inputType: 'textarea',
+        inputPlaceholder: '请填写取消原因（必填）',
+        inputValidator: (v) => (v && v.trim().length > 0 ? true : '取消原因不能为空'),
+        confirmButtonText: '确认取消',
+        cancelButtonText: '返回',
+        type: 'warning',
+      })
+      reason = value.trim()
+    } catch (error) {
+      if (error === 'cancel' || error === 'close') throw new OrderActionCancelledError()
+      throw error
     }
-  }
+    return cancelOrder(order.id, operatorId, reason)
+  }, '订单取消处理成功')
 }
 
 async function createAddress(payload: {
@@ -961,28 +984,28 @@ function openActionProofDialog(mode: 'pickup' | 'deliver', order: ErrandOrder) {
 }
 
 async function submitActionProof() {
-  // 先执行状态流转，再上传对应凭证，最后刷新列表和关闭弹窗。
+  // 先执行状态流转，再上传对应凭证；整个流程受订单守卫保护，成功或冲突后统一刷新。
   if (!currentUser.value || !actionProofDialog.order) return
   const order = actionProofDialog.order
   const mode = actionProofDialog.mode
   const isHelp = isHelpLikeOrder(order)
-  try {
+  const operatorId = currentUser.value.id
+  const files = [...actionProofDialog.files]
+  const successMessage = mode === 'pickup'
+    ? (isHelp ? '已开始处理' : '已标记取件')
+    : (isHelp ? '已标记完成' : '已标记送达')
+  const outcome = await runAction(order.id, async () => {
     if (mode === 'pickup') {
-      await pickupOrder(order.id, currentUser.value.id, isHelp ? '开始处理服务' : '已取到物品')
-      await uploadProofs(order.id, 'PICKUP_PROOF', actionProofDialog.files)
-      ElMessage.success(isHelp ? '已开始处理' : '已标记取件')
+      await pickupOrder(order.id, operatorId, isHelp ? '开始处理服务' : '已取到物品')
+      await uploadProofs(order.id, 'PICKUP_PROOF', files)
     } else {
-      await deliverOrder(order.id, currentUser.value.id, isHelp ? '服务已完成' : '已送达目的地')
-      await uploadProofs(order.id, 'DELIVERY_PROOF', actionProofDialog.files)
-      ElMessage.success(isHelp ? '已标记完成' : '已标记送达')
+      await deliverOrder(order.id, operatorId, isHelp ? '服务已完成' : '已送达目的地')
+      await uploadProofs(order.id, 'DELIVERY_PROOF', files)
     }
+    return order
+  }, successMessage)
+  if (outcome.status === 'success') {
     actionProofDialog.visible = false
-    await loadData()
-    if (orderDetailDialog.visible && orderDetailDialog.order?.id === order.id) {
-      await refreshOpenOrderDetail()
-    }
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '操作失败')
   }
 }
 
@@ -1025,6 +1048,15 @@ async function refreshOpenOrderDetail() {
   } finally {
     orderDetailDialog.loading = false
   }
+}
+
+async function refreshAfterOrderAction() {
+  // 详情抽屉打开时刷新详情、轨迹、投诉和附件；否则只刷新列表及关联数据。
+  if (orderDetailDialog.visible && orderDetailDialog.order) {
+    await refreshOpenOrderDetail()
+    return
+  }
+  await loadData()
 }
 
 async function sendOrderStatusNote(order: ErrandOrder, remark: string) {
@@ -1325,6 +1357,7 @@ async function saveAdminUser(user: LoginUser) {
           :runner-eligibility="runnerEligibility"
           :runner-order-eligibility-map="runnerOrderEligibilityMap"
           :campus-locations="campusLocations"
+          :pending-order-ids="pendingOrderIds"
           @reset-filters="resetPoolFilters"
           @view-detail="openOrderDetail"
           @accept="acceptTask"
@@ -1338,10 +1371,11 @@ async function saveAdminUser(user: LoginUser) {
           :orders="filteredMyOrders"
           :loading="loading"
           :disputes-by-order="orderDisputeMap"
+          :pending-order-ids="pendingOrderIds"
           @cancel="requestCancelOrder"
           @pickup="(order) => openActionProofDialog('pickup', order)"
           @deliver="(order) => openActionProofDialog('deliver', order)"
-          @complete="(order) => confirmAction('确认完成', completeConfirmContent(order), () => completeOrder(order.id, currentUser!.id), '订单完成，费用已结算')"
+          @complete="(order) => confirmAction(order.id, '确认完成', completeConfirmContent(order), () => completeOrder(order.id, currentUser!.id), '订单完成，费用已结算')"
           @rate="openRating"
           @dispute="openDispute"
           @detail="openOrderDetail"
@@ -1467,10 +1501,11 @@ async function saveAdminUser(user: LoginUser) {
         :attachments="orderAttachments"
         :current-user="currentUser"
         :disputes-by-order="orderDisputeMap"
+        :pending-order-ids="pendingOrderIds"
         @cancel="requestCancelOrder"
         @pickup="(order) => openActionProofDialog('pickup', order)"
         @deliver="(order) => openActionProofDialog('deliver', order)"
-        @complete="(order) => confirmAction('确认完成', completeConfirmContent(order), () => completeOrder(order.id, currentUser!.id), '订单完成，费用已结算')"
+        @complete="(order) => confirmAction(order.id, '确认完成', completeConfirmContent(order), () => completeOrder(order.id, currentUser!.id), '订单完成，费用已结算')"
         @rate="openRating"
         @dispute="openDispute"
         @status-note="sendOrderStatusNote"
@@ -1493,7 +1528,7 @@ async function saveAdminUser(user: LoginUser) {
         </el-upload>
         <template #footer>
           <el-button @click="actionProofDialog.visible = false">取消</el-button>
-          <el-button type="primary" @click="submitActionProof">确认提交</el-button>
+          <el-button type="primary" :disabled="actionProofPending" :loading="actionProofPending" @click="submitActionProof">确认提交</el-button>
         </template>
       </el-dialog>
     </div>

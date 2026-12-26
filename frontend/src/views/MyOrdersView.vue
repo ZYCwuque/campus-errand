@@ -20,6 +20,7 @@ const props = defineProps<{
   myStatusFilter: string
   loading: boolean
   disputesByOrder: Record<number, Dispute[]>
+  pendingOrderIds?: Record<number, boolean>
 }>()
 
 const quickStatus = computed(() => {
@@ -82,6 +83,7 @@ defineEmits<{
           :current-user="currentUser"
           mode="mine"
           :disputes-by-order="disputesByOrder"
+          :pending-order-ids="pendingOrderIds"
           @cancel="$emit('cancel', $event)"
           @pickup="$emit('pickup', $event)"
           @deliver="$emit('deliver', $event)"

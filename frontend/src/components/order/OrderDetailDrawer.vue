@@ -27,6 +27,7 @@ const props = defineProps<{
   attachments: OrderAttachment[]
   currentUser: LoginUser
   disputesByOrder?: Record<number, Dispute[]>
+  pendingOrderIds?: Record<number, boolean>
 }>()
 
 const emit = defineEmits<{
@@ -58,6 +59,7 @@ const drawerSize = computed(() => {
 })
 const isRequester = computed(() => props.order ? props.order.requesterId === props.currentUser.id : false)
 const isRunner = computed(() => props.order ? props.order.runnerId === props.currentUser.id : false)
+const orderPending = computed(() => Boolean(props.order && props.pendingOrderIds?.[props.order.id]))
 const canCurrentUserDispute = computed(() => Boolean(
   props.order
   && props.currentUser.role !== 'ADMIN'
@@ -316,16 +318,16 @@ onBeforeUnmount(() => {
         </div>
 
         <footer class="drawer-actions">
-          <el-button v-if="(order.status === 'PENDING' && isRequester) || (order.status === 'ACCEPTED' && isRequester) || (order.status === 'ACCEPTED' && isRunner)" type="danger" plain @click="emit('cancel', order)">
+          <el-button v-if="(order.status === 'PENDING' && isRequester) || (order.status === 'ACCEPTED' && isRequester) || (order.status === 'ACCEPTED' && isRunner)" type="danger" plain :disabled="orderPending" @click="emit('cancel', order)">
             {{ order.status === 'ACCEPTED' && isRunner ? '取消接单' : '取消' }}
           </el-button>
-          <el-button v-if="(order.status === 'ACCEPTED' || order.status === 'DISPUTED' || order.status === 'DISPUTE_RESOLVED') && isRunner" type="primary" @click="emit('pickup', order)">
+          <el-button v-if="(order.status === 'ACCEPTED' || order.status === 'DISPUTED' || order.status === 'DISPUTE_RESOLVED') && isRunner" type="primary" :disabled="orderPending" @click="emit('pickup', order)">
             {{ isHelpOrder ? '开始处理' : '标记取件' }}
           </el-button>
-          <el-button v-if="(order.status === 'PICKED_UP' || order.status === 'DISPUTED' || order.status === 'DISPUTE_RESOLVED') && isRunner" type="primary" @click="emit('deliver', order)">
+          <el-button v-if="(order.status === 'PICKED_UP' || order.status === 'DISPUTED' || order.status === 'DISPUTE_RESOLVED') && isRunner" type="primary" :disabled="orderPending" @click="emit('deliver', order)">
             {{ isHelpOrder ? '标记完成' : '标记送达' }}
           </el-button>
-          <el-button v-if="(order.status === 'DELIVERED' || order.status === 'DISPUTED' || order.status === 'DISPUTE_RESOLVED') && isRequester" type="success" @click="emit('complete', order)">确认完成</el-button>
+          <el-button v-if="(order.status === 'DELIVERED' || order.status === 'DISPUTED' || order.status === 'DISPUTE_RESOLVED') && isRequester" type="success" :disabled="orderPending" @click="emit('complete', order)">确认完成</el-button>
           <el-button v-if="order.status === 'COMPLETED'" @click="emit('rate', order)">评价</el-button>
           <el-button v-if="canCurrentUserDispute" type="danger" plain @click="emit('dispute', order)">投诉</el-button>
           <el-button :icon="Tickets" @click="closeDrawer">关闭</el-button>

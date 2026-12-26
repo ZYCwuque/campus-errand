@@ -29,6 +29,7 @@ defineProps<{
   poolDeliveryLocationId?: number | ''
   poolAreaFilter?: string
   poolLocationTypeFilter?: string
+  pendingOrderIds?: Record<number, boolean>
 }>()
 
 defineEmits<{
@@ -135,6 +136,7 @@ defineEmits<{
         :runner-eligible="runnerEligibility?.eligible ?? true"
         :runner-ineligible-reason="runnerEligibility?.reason || ''"
         :order-eligibility="runnerOrderEligibilityMap?.[order.id]"
+        :pending-order-ids="pendingOrderIds"
         @view-detail="$emit('view-detail', $event)"
         @accept="$emit('accept', $event)"
       />
