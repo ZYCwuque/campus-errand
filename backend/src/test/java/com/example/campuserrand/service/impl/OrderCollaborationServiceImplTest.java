@@ -105,9 +105,9 @@ class OrderCollaborationServiceImplTest {
 
     @Test
     void handleAddOn_shouldRejectAcceptWhenRequesterBalanceIsInsufficient() {
-        when(orderMapper.selectById(12L)).thenReturn(order(12L, "ACCEPTED", 1L, 2L, BigDecimal.valueOf(6)));
+        when(orderMapper.selectForUpdate(12L)).thenReturn(order(12L, "ACCEPTED", 1L, 2L, BigDecimal.valueOf(6)));
         when(userMapper.selectById(2L)).thenReturn(user(2L, "RUNNER", BigDecimal.valueOf(20)));
-        when(userMapper.selectById(1L)).thenReturn(user(1L, "STUDENT", BigDecimal.valueOf(1)));
+        when(userMapper.selectForUpdate(1L)).thenReturn(user(1L, "STUDENT", BigDecimal.valueOf(1)));
         when(addOnRequestMapper.selectById(30L)).thenReturn(addOn(30L, 12L, 1L, 2L, BigDecimal.valueOf(3), "PENDING"));
 
         OrderAddOnHandleRequest request = new OrderAddOnHandleRequest();
@@ -123,9 +123,9 @@ class OrderCollaborationServiceImplTest {
         ErrandOrder order = order(13L, "ACCEPTED", 1L, 2L, BigDecimal.valueOf(6));
         SysUser requester = user(1L, "STUDENT", BigDecimal.valueOf(20));
         requester.setFrozenAmount(BigDecimal.valueOf(6));
-        when(orderMapper.selectById(13L)).thenReturn(order);
+        when(orderMapper.selectForUpdate(13L)).thenReturn(order);
         when(userMapper.selectById(2L)).thenReturn(user(2L, "RUNNER", BigDecimal.valueOf(20)));
-        when(userMapper.selectById(1L)).thenReturn(requester);
+        when(userMapper.selectForUpdate(1L)).thenReturn(requester);
         when(addOnRequestMapper.selectById(31L)).thenReturn(addOn(31L, 13L, 1L, 2L, BigDecimal.valueOf(3), "PENDING"));
 
         OrderAddOnHandleRequest request = new OrderAddOnHandleRequest();
@@ -143,7 +143,7 @@ class OrderCollaborationServiceImplTest {
 
     @Test
     void createAddOn_shouldRejectSpecifiedRouteWithoutSharedEndpoint() {
-        when(orderMapper.selectById(14L)).thenReturn(order(14L, "ACCEPTED", 1L, 2L, BigDecimal.valueOf(6)));
+        when(orderMapper.selectForUpdate(14L)).thenReturn(order(14L, "ACCEPTED", 1L, 2L, BigDecimal.valueOf(6)));
         when(userMapper.selectById(1L)).thenReturn(user(1L, "STUDENT", BigDecimal.valueOf(20)));
         when(addOnRequestMapper.selectCount(any())).thenReturn(0L);
 
@@ -160,7 +160,7 @@ class OrderCollaborationServiceImplTest {
 
     @Test
     void createAddOn_shouldIgnoreClientFeeAndUseSystemFee() {
-        when(orderMapper.selectById(15L)).thenReturn(order(15L, "ACCEPTED", 1L, 2L, BigDecimal.valueOf(6)));
+        when(orderMapper.selectForUpdate(15L)).thenReturn(order(15L, "ACCEPTED", 1L, 2L, BigDecimal.valueOf(6)));
         when(userMapper.selectById(1L)).thenReturn(user(1L, "STUDENT", BigDecimal.valueOf(20)));
         when(addOnRequestMapper.selectCount(any())).thenReturn(0L);
 
@@ -184,7 +184,7 @@ class OrderCollaborationServiceImplTest {
 
     @Test
     void createAddOn_shouldRejectSpecifiedRouteWithoutCoordinates() {
-        when(orderMapper.selectById(17L)).thenReturn(order(17L, "ACCEPTED", 1L, 2L, BigDecimal.valueOf(6)));
+        when(orderMapper.selectForUpdate(17L)).thenReturn(order(17L, "ACCEPTED", 1L, 2L, BigDecimal.valueOf(6)));
         when(userMapper.selectById(1L)).thenReturn(user(1L, "STUDENT", BigDecimal.valueOf(20)));
         when(addOnRequestMapper.selectCount(any())).thenReturn(0L);
 
@@ -200,7 +200,7 @@ class OrderCollaborationServiceImplTest {
 
     @Test
     void createAddOn_shouldAllowFlexibleRouteWithoutSpecifiedEndpoint() {
-        when(orderMapper.selectById(16L)).thenReturn(order(16L, "ACCEPTED", 1L, 2L, BigDecimal.valueOf(6)));
+        when(orderMapper.selectForUpdate(16L)).thenReturn(order(16L, "ACCEPTED", 1L, 2L, BigDecimal.valueOf(6)));
         when(userMapper.selectById(1L)).thenReturn(user(1L, "STUDENT", BigDecimal.valueOf(20)));
         when(addOnRequestMapper.selectCount(any())).thenReturn(0L);
 

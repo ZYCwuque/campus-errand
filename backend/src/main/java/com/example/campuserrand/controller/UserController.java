@@ -17,6 +17,7 @@ import com.example.campuserrand.service.OperationLogService;
 import com.example.campuserrand.util.SensitiveDataMaskUtil;
 import jakarta.validation.Valid;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -67,13 +68,14 @@ public class UserController {
     }
 
     @PutMapping("/{id}/profile")
+    @Transactional(rollbackFor = Exception.class)
     public ApiResponse<SysUser> updateProfile(@PathVariable Long id, @Valid @RequestBody UserProfileUpdateRequest request) {
         Long currentUserId = CurrentUserContext.requireCurrentUserId();
         SysUser current = userMapper.selectById(currentUserId);
         if (current == null || (!currentUserId.equals(id) && !"ADMIN".equals(current.getRole()))) {
             throw new BusinessException("无权修改该用户信息");
         }
-        SysUser user = userMapper.selectById(id);
+        SysUser user = userMapper.selectForUpdate(id);
         if (user == null) {
             throw new BusinessException("用户不存在");
         }
@@ -86,12 +88,13 @@ public class UserController {
     }
 
     @PostMapping("/{id}/recharge")
+    @Transactional(rollbackFor = Exception.class)
     public ApiResponse<SysUser> recharge(@PathVariable Long id, @Validated @RequestBody RechargeRequest request) {
         Long currentUserId = CurrentUserContext.requireCurrentUserId();
         if (!currentUserId.equals(id)) {
             throw new BusinessException("只允许给当前登录账户充值");
         }
-        SysUser user = userMapper.selectById(id);
+        SysUser user = userMapper.selectForUpdate(id);
         if (user == null) {
             throw new BusinessException("用户不存在");
         }
@@ -112,12 +115,13 @@ public class UserController {
     }
 
     @PostMapping("/{id}/withdraw")
+    @Transactional(rollbackFor = Exception.class)
     public ApiResponse<SysUser> withdraw(@PathVariable Long id, @Validated @RequestBody WithdrawRequest request) {
         Long currentUserId = CurrentUserContext.requireCurrentUserId();
         if (!currentUserId.equals(id)) {
             throw new BusinessException("只允许当前登录账户提现");
         }
-        SysUser user = userMapper.selectById(id);
+        SysUser user = userMapper.selectForUpdate(id);
         if (user == null) {
             throw new BusinessException("用户不存在");
         }

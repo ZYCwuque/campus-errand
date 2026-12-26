@@ -175,7 +175,7 @@ public class OrderServiceImpl implements OrderService {
     @Transactional(rollbackFor = Exception.class)
     public ErrandOrder createOrder(OrderCreateRequest request) {
         if (request.getRequesterId() == null) throw new BusinessException("缺少当前用户");
-        SysUser requester = getUser(request.getRequesterId());
+        SysUser requester = getUserForUpdate(request.getRequesterId());
         validateCreateRequest(request);
         if (!"STUDENT".equals(requester.getRole())) throw new BusinessException("只有学生可以发布任务");
         BigDecimal systemFee = normalizeSubmittedSystemFee(request);
@@ -229,15 +229,15 @@ public class OrderServiceImpl implements OrderService {
     /**
      * 跑腿员接单。
      *
-     * synchronized 用于降低同一订单被并发抢单的风险；真正的资格限制由
-     * RunnerEligibilityService 统一判断，包括信用分、投诉中订单、未完成单数等。
+     * 同一跑腿员先锁用户行再查询接单资格，不同跑腿员通过订单条件更新竞争。
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public synchronized ErrandOrder acceptOrder(Long id, OrderActionRequest request) {
+    public ErrandOrder acceptOrder(Long id, OrderActionRequest request) {
         if (request.getOperatorId() == null) throw new BusinessException("缺少当前用户");
+        SysUser operator = getUserForUpdate(request.getOperatorId());
         ErrandOrder order = getOrder(id);
-        SysUser operator = getUser(request.getOperatorId());
+        if (!"PENDING".equals(order.getStatus())) throw new BusinessException("订单不是待接单状态，无法接单");
         if (!"RUNNER".equals(operator.getRole())) throw new BusinessException("只有跑腿员可以接单");
         RunnerEligibilityVO eligibility = runnerEligibilityService.checkEligibilityForOrder(
                 request.getOperatorId(),
@@ -247,9 +247,6 @@ public class OrderServiceImpl implements OrderService {
         );
         if (!eligibility.isEligible()) throw new BusinessException(eligibility.getReason());
         validateRunnerStackingDistance(request.getOperatorId(), order);
-        order.setRunnerId(request.getOperatorId());
-        order.setDeadline(LocalDateTime.now().plusMinutes(defaultEstimatedMinutes(order.getEstimatedMinutes())));
-        operationLogService.log(request.getOperatorId(), "RUNNER_ACCEPT_ORDER", "ORDER", order.getId(), "跑腿员接单：" + order.getTitle());
         return updateStatus(order, "ACCEPTED", request);
     }
 
@@ -375,7 +372,7 @@ public class OrderServiceImpl implements OrderService {
      * 系统超时处理。
      *
      * 定时任务扫描到超时订单后调用该方法。
-     * 待接单超时会自动取消并退款；已接单/已取件超时只标记异常并扣减跑腿员信用分，
+     * 待接单由发布者自行取消。已接单/已取件超时只标记异常并扣减跑腿员信用分，
      * 避免系统在未核实真实履约情况前直接退款或完成订单。
      */
     @Override
@@ -391,7 +388,7 @@ public class OrderServiceImpl implements OrderService {
         order.setIsTimeout(1);
         order.setTimeoutAt(LocalDateTime.now());
         order.setTimeoutReason(reason);
-        orderMapper.updateById(order);
+        if (orderMapper.markTimeout(order) != 1) return;
         addLog(order.getId(), order.getStatus(), order.getStatus(), 0L, "系统超时标记：" + reason);
         operationLogService.logSystem("SYSTEM_TIMEOUT_MARK_ORDER", "ORDER", order.getId(), "系统标记订单超时");
         if (order.getRunnerId() != null) {
@@ -513,8 +510,9 @@ public class OrderServiceImpl implements OrderService {
             order.setCancelBy(0L);
             order.setCancelRole("SYSTEM");
             order.setCancelAt(LocalDateTime.now());
+            ErrandOrder canceled = updateStatus(order, "CANCELED", request);
             insertCancelRecord(order.getId(), 0L, "SYSTEM", fromStatus, "CANCELED", request.getRemark());
-            return updateStatus(order, "CANCELED", request);
+            return canceled;
         }
 
         SysUser operator = getUser(request.getOperatorId());
@@ -524,10 +522,7 @@ public class OrderServiceImpl implements OrderService {
 
         if (isRunner) {
             if (!"ACCEPTED".equals(fromStatus)) throw new BusinessException("跑腿员仅可取消已接单未取件订单");
-            order.setRunnerId(null);
-            order.setStatus("PENDING");
-            order.setLastStatusTime(LocalDateTime.now());
-            orderMapper.updateById(order);
+            persistTransition(order, "PENDING", operator.getId());
             addLog(order.getId(), fromStatus, "PENDING", operator.getId(), "跑腿员取消接单，原因：" + request.getRemark());
             creditScoreService.changeScore(operator.getId(), order.getId(), -3, "接单后取消订单，原因：" + request.getRemark());
             notificationService.notifyUser(order.getRequesterId(), "跑腿员取消接单", "订单《" + order.getTitle() + "》已回到待接单状态。", "ORDER", "ORDER", order.getId());
@@ -555,8 +550,9 @@ public class OrderServiceImpl implements OrderService {
         order.setCancelBy(operator.getId());
         order.setCancelRole(operator.getRole());
         order.setCancelAt(LocalDateTime.now());
+        ErrandOrder canceled = updateStatus(order, "CANCELED", request);
         insertCancelRecord(order.getId(), operator.getId(), operator.getRole(), fromStatus, "CANCELED", request.getRemark());
-        return updateStatus(order, "CANCELED", request);
+        return canceled;
     }
 
     /**
@@ -596,9 +592,7 @@ public class OrderServiceImpl implements OrderService {
      */
     private ErrandOrder updateStatus(ErrandOrder order, String nextStatus, OrderActionRequest request) {
         String from = order.getStatus();
-        order.setStatus(nextStatus);
-        order.setLastStatusTime(LocalDateTime.now());
-        orderMapper.updateById(order);
+        persistTransition(order, nextStatus, request.getOperatorId());
         if ("COMPLETED".equals(nextStatus)) settleOrder(order);
         if ("CANCELED".equals(nextStatus)) refundOrder(order);
         addLog(order.getId(), from, nextStatus, request.getOperatorId(), request.getRemark());
@@ -607,11 +601,31 @@ public class OrderServiceImpl implements OrderService {
         return order;
     }
 
+    private void persistTransition(ErrandOrder order, String nextStatus, Long operatorId) {
+        String from = order.getStatus();
+        Long previousRunner = order.getRunnerId();
+        LocalDateTime now = LocalDateTime.now();
+        if ("ACCEPTED".equals(nextStatus)) {
+            order.setRunnerId(operatorId);
+            order.setDeadline(now.plusMinutes(defaultEstimatedMinutes(order.getEstimatedMinutes())));
+        } else if ("PENDING".equals(nextStatus)) {
+            order.setRunnerId(null);
+            order.setDeadline(null);
+        }
+        order.setStatus(nextStatus);
+        order.setLastStatusTime(now);
+        if (orderMapper.transition(order, from, previousRunner) != 1) {
+            throw new BusinessException("订单已变更，请刷新后重试");
+        }
+    }
+
     /**
      * 将关键状态动作写入操作日志，方便管理员后台审计。
      */
     private void writeOrderActionLog(ErrandOrder order, String from, String nextStatus, Long operatorId) {
-        if ("PICKED_UP".equals(nextStatus)) {
+        if ("ACCEPTED".equals(nextStatus)) {
+            operationLogService.log(operatorId, "RUNNER_ACCEPT_ORDER", "ORDER", order.getId(), "跑腿员接单：" + order.getTitle());
+        } else if ("PICKED_UP".equals(nextStatus)) {
             operationLogService.log(operatorId, "RUNNER_PICKUP_ORDER", "ORDER", order.getId(),
                     isHelpOrder(order) ? "跑腿员开始处理任务" : "跑腿员标记已取件");
         } else if ("DELIVERED".equals(nextStatus)) {
@@ -683,10 +697,8 @@ public class OrderServiceImpl implements OrderService {
      */
     private void settleOrder(ErrandOrder order) {
         if (order.getRunnerId() == null) throw new BusinessException("订单未分配跑腿员，不能结算");
-        SysUser requester = getUser(order.getRequesterId());
-        SysUser runner = getUser(order.getRunnerId());
-        requester.setFrozenAmount(nullToZero(requester.getFrozenAmount()).subtract(order.getFee()));
-        if (requester.getFrozenAmount().compareTo(BigDecimal.ZERO) < 0) requester.setFrozenAmount(BigDecimal.ZERO);
+        SysUser requester = releaseFrozenFee(order);
+        SysUser runner = getUserForUpdate(order.getRunnerId());
         runner.setWalletBalance(nullToZero(runner.getWalletBalance()).add(order.getFee()));
         userMapper.updateById(requester);
         userMapper.updateById(runner);
@@ -697,12 +709,24 @@ public class OrderServiceImpl implements OrderService {
      * 订单取消退款：释放学生冻结金额并返还到可用余额。
      */
     private void refundOrder(ErrandOrder order) {
-        SysUser requester = getUser(order.getRequesterId());
-        requester.setFrozenAmount(nullToZero(requester.getFrozenAmount()).subtract(order.getFee()));
-        if (requester.getFrozenAmount().compareTo(BigDecimal.ZERO) < 0) requester.setFrozenAmount(BigDecimal.ZERO);
+        SysUser requester = releaseFrozenFee(order);
         requester.setWalletBalance(nullToZero(requester.getWalletBalance()).add(order.getFee()));
         userMapper.updateById(requester);
         addWalletLog(requester.getId(), order.getId(), "REFUND", order.getFee(), requester.getWalletBalance(), "订单取消，冻结金额退回");
+    }
+
+    private SysUser releaseFrozenFee(ErrandOrder order) {
+        SysUser requester = getUserForUpdate(order.getRequesterId());
+        BigDecimal remaining = nullToZero(requester.getFrozenAmount()).subtract(order.getFee());
+        if (remaining.signum() < 0) throw new BusinessException("订单冻结金额不足");
+        requester.setFrozenAmount(remaining);
+        return requester;
+    }
+
+    private SysUser getUserForUpdate(Long userId) {
+        SysUser user = userMapper.selectForUpdate(userId);
+        if (user == null) throw new BusinessException("用户不存在");
+        return user;
     }
 
     /**
@@ -742,7 +766,7 @@ public class OrderServiceImpl implements OrderService {
                 || ("PICKED_UP".equals(current) && "DELIVERED".equals(next))
                 || ("DELIVERED".equals(current) && "COMPLETED".equals(next))
                 || (("PENDING".equals(current) || "ACCEPTED".equals(current)) && "CANCELED".equals(next))
-                || (!"COMPLETED".equals(current) && "DISPUTED".equals(next))
+                || (!"COMPLETED".equals(current) && !"CANCELED".equals(current) && "DISPUTED".equals(next))
                 || ("DISPUTED".equals(current) && ("PICKED_UP".equals(next) || "DELIVERED".equals(next) || "COMPLETED".equals(next)))
                 || ("DISPUTE_RESOLVED".equals(current) && ("PICKED_UP".equals(next) || "DELIVERED".equals(next) || "COMPLETED".equals(next)));
         if (!ok) throw new BusinessException("非法订单状态流转：" + current + " -> " + next);

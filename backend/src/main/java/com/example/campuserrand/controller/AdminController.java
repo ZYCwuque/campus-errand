@@ -21,6 +21,7 @@ import com.example.campuserrand.service.NotificationService;
 import com.example.campuserrand.service.OperationLogService;
 import com.example.campuserrand.vo.DisputeDetailVO;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -142,11 +143,12 @@ public class AdminController {
     }
 
     @PutMapping("/users/{id}")
+    @Transactional(rollbackFor = Exception.class)
     public ApiResponse<SysUser> updateUser(@RequestHeader(value = "X-User-Id", required = false) Long adminId,
                                            @PathVariable Long id,
                                            @RequestBody SysUser body) {
         requireAdmin(adminId);
-        SysUser user = userMapper.selectById(id);
+        SysUser user = userMapper.selectForUpdate(id);
         if (user == null) {
             throw new BusinessException("用户不存在");
         }
@@ -165,11 +167,12 @@ public class AdminController {
     }
 
     @PostMapping("/users/{id}/status")
+    @Transactional(rollbackFor = Exception.class)
     public ApiResponse<Void> updateUserStatus(@RequestHeader(value = "X-User-Id", required = false) Long adminId,
                                               @PathVariable Long id,
                                               @RequestBody SysUser body) {
         requireAdmin(adminId);
-        SysUser user = userMapper.selectById(id);
+        SysUser user = userMapper.selectForUpdate(id);
         if (user == null) {
             throw new BusinessException("用户不存在");
         }
@@ -205,6 +208,7 @@ public class AdminController {
     }
 
     @PostMapping("/disputes/{id}/resolve")
+    @Transactional(rollbackFor = Exception.class)
     public ApiResponse<Void> resolveDispute(@RequestHeader(value = "X-User-Id", required = false) Long adminId,
                                             @PathVariable Long id,
                                             @RequestBody Dispute body) {
@@ -217,7 +221,7 @@ public class AdminController {
         dispute.setAdminResult(body.getAdminResult());
         disputeMapper.updateById(dispute);
 
-        ErrandOrder order = orderMapper.selectById(dispute.getOrderId());
+        ErrandOrder order = orderMapper.selectForUpdate(dispute.getOrderId());
         if (order != null && "DISPUTED".equals(order.getStatus())) {
             order.setStatus("DISPUTE_RESOLVED");
             orderMapper.updateById(order);

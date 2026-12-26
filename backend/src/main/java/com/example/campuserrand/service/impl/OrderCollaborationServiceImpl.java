@@ -190,7 +190,7 @@ public class OrderCollaborationServiceImpl implements OrderCollaborationService 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public OrderAddOnRequestVO createAddOn(Long orderId, Long currentUserId, OrderAddOnCreateRequest request) {
-        ErrandOrder order = requireOrder(orderId);
+        ErrandOrder order = lockOrder(orderId);
         SysUser user = requireUser(currentUserId);
         if (!"STUDENT".equals(user.getRole()) || !isRequester(order, currentUserId)) {
             throw new BusinessException("只有订单发布者可以发起顺路加带请求");
@@ -269,7 +269,7 @@ public class OrderCollaborationServiceImpl implements OrderCollaborationService 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public OrderAddOnRequestVO handleAddOn(Long orderId, Long addOnId, Long currentUserId, OrderAddOnHandleRequest request) {
-        ErrandOrder order = requireOrder(orderId);
+        ErrandOrder order = lockOrder(orderId);
         OrderAddOnRequest addOn = requireAddOn(addOnId, orderId);
         SysUser operator = requireUser(currentUserId);
         String action = request.getAction().trim().toUpperCase(Locale.ROOT);
@@ -295,7 +295,8 @@ public class OrderCollaborationServiceImpl implements OrderCollaborationService 
     }
 
     private void acceptAddOn(ErrandOrder order, OrderAddOnRequest addOn, Long runnerId) {
-        SysUser requester = requireUser(order.getRequesterId());
+        SysUser requester = userMapper.selectForUpdate(order.getRequesterId());
+        if (requester == null) throw new BusinessException("用户不存在");
         BigDecimal extraFee = nullToZero(addOn.getExtraFee());
         if (nullToZero(requester.getWalletBalance()).compareTo(extraFee) < 0) {
             throw new BusinessException("学生钱包余额不足，无法接受该加带请求");
@@ -404,6 +405,12 @@ public class OrderCollaborationServiceImpl implements OrderCollaborationService 
 
     private boolean isRunner(ErrandOrder order, Long userId) {
         return userId != null && order.getRunnerId() != null && userId.equals(order.getRunnerId());
+    }
+
+    private ErrandOrder lockOrder(Long orderId) {
+        ErrandOrder order = orderMapper.selectForUpdate(orderId);
+        if (order == null) throw new BusinessException("订单不存在");
+        return order;
     }
 
     private ErrandOrder requireOrder(Long orderId) {

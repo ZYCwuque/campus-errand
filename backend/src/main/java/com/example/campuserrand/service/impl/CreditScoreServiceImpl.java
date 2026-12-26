@@ -33,7 +33,7 @@ public class CreditScoreServiceImpl implements CreditScoreService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void changeScore(Long userId, Long orderId, Integer changeValue, String reason) {
-        SysUser user = userMapper.selectById(userId);
+        SysUser user = userMapper.selectForUpdate(userId);
         if (user == null) {
             throw new BusinessException("信用分用户不存在");
         }

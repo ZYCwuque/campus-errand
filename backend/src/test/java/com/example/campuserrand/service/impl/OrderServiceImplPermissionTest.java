@@ -110,7 +110,7 @@ class OrderServiceImplPermissionTest {
         request.setDeliveryAddress("b");
         request.setEstimatedMinutes(20);
 
-        when(userMapper.selectById(2L)).thenReturn(user(2L, "RUNNER"));
+        when(userMapper.selectForUpdate(2L)).thenReturn(user(2L, "RUNNER"));
 
         assertThrows(BusinessException.class, () -> service.createOrder(request));
     }
@@ -131,7 +131,7 @@ class OrderServiceImplPermissionTest {
         request.setFee(new BigDecimal("4.0"));
         request.setSuggestedReward(new BigDecimal("4.0"));
 
-        when(userMapper.selectById(1L)).thenReturn(user(1L, "STUDENT"));
+        when(userMapper.selectForUpdate(1L)).thenReturn(user(1L, "STUDENT"));
 
         service.createOrder(request);
 
@@ -152,7 +152,7 @@ class OrderServiceImplPermissionTest {
         request.setEstimatedMinutes(30);
         request.setFee(BigDecimal.valueOf(20));
 
-        when(userMapper.selectById(1L)).thenReturn(user(1L, "STUDENT"));
+        when(userMapper.selectForUpdate(1L)).thenReturn(user(1L, "STUDENT"));
 
         service.createOrder(request);
 
@@ -173,7 +173,7 @@ class OrderServiceImplPermissionTest {
         request.setFee(new BigDecimal("3.5"));
         request.setSuggestedReward(new BigDecimal("3.5"));
 
-        when(userMapper.selectById(1L)).thenReturn(user(1L, "STUDENT"));
+        when(userMapper.selectForUpdate(1L)).thenReturn(user(1L, "STUDENT"));
 
         service.createOrder(request);
 
@@ -235,7 +235,7 @@ class OrderServiceImplPermissionTest {
     @Test
     void acceptOrder_shouldRejectNonRunner() {
         when(orderMapper.selectById(10L)).thenReturn(order(10L, "PENDING", 1L, null));
-        when(userMapper.selectById(3L)).thenReturn(user(3L, "STUDENT"));
+        when(userMapper.selectForUpdate(3L)).thenReturn(user(3L, "STUDENT"));
 
         OrderActionRequest request = new OrderActionRequest();
         request.setOperatorId(3L);
@@ -247,10 +247,11 @@ class OrderServiceImplPermissionTest {
     @Test
     void acceptOrder_shouldNotifyRequesterButNotRunnerSelf() {
         when(orderMapper.selectById(10L)).thenReturn(order(10L, "PENDING", 1L, null));
-        when(userMapper.selectById(2L)).thenReturn(user(2L, "RUNNER"));
+        when(userMapper.selectForUpdate(2L)).thenReturn(user(2L, "RUNNER"));
         when(runnerEligibilityService.checkEligibilityForOrder(eq(2L), any(), any(), any()))
                 .thenReturn(new RunnerEligibilityVO(true, "可接单", 0, 100, "AVAILABLE"));
 
+        when(orderMapper.transition(any(), eq("PENDING"), eq(null))).thenReturn(1);
         OrderActionRequest request = new OrderActionRequest();
         request.setOperatorId(2L);
         request.setRunnerLatitude(new BigDecimal("28.746000"));
@@ -267,11 +268,12 @@ class OrderServiceImplPermissionTest {
         ErrandOrder order = order(10L, "PENDING", 1L, null);
         order.setEstimatedMinutes(25);
         when(orderMapper.selectById(10L)).thenReturn(order);
-        when(userMapper.selectById(2L)).thenReturn(user(2L, "RUNNER"));
+        when(userMapper.selectForUpdate(2L)).thenReturn(user(2L, "RUNNER"));
         when(runnerEligibilityService.checkEligibilityForOrder(eq(2L), any(), eq(new BigDecimal("28.746000")), eq(new BigDecimal("115.860000"))))
                 .thenReturn(new RunnerEligibilityVO(true, "", 0, 100, "AVAILABLE"));
         when(orderMapper.selectList(any())).thenReturn(List.of());
 
+        when(orderMapper.transition(any(), eq("PENDING"), eq(null))).thenReturn(1);
         OrderActionRequest request = new OrderActionRequest();
         request.setOperatorId(2L);
         request.setRunnerLatitude(new BigDecimal("28.746000"));
@@ -282,7 +284,7 @@ class OrderServiceImplPermissionTest {
         LocalDateTime after = LocalDateTime.now();
 
         ArgumentCaptor<ErrandOrder> captor = ArgumentCaptor.forClass(ErrandOrder.class);
-        verify(orderMapper).updateById(captor.capture());
+        verify(orderMapper).transition(captor.capture(), eq("PENDING"), eq(null));
         LocalDateTime deadline = captor.getValue().getDeadline();
         assertNotNull(deadline);
         assertTrue(!deadline.isBefore(before.plusMinutes(25)));
@@ -301,6 +303,8 @@ class OrderServiceImplPermissionTest {
         service.handleTimeoutOrder(15L);
 
         verify(orderMapper, never()).updateById(any());
+        verify(orderMapper, never()).transition(any(), any(), any());
+        verify(orderMapper, never()).markTimeout(any());
         verify(operationLogService, never()).logSystem(eq("SYSTEM_TIMEOUT_CANCEL_ORDER"), any(), any(), any());
         assertEquals("PENDING", order.getStatus());
         assertEquals(0, order.getIsTimeout());
@@ -316,7 +320,7 @@ class OrderServiceImplPermissionTest {
         ongoing.setPickupLongitude(new BigDecimal("115.858000"));
 
         when(orderMapper.selectById(10L)).thenReturn(candidate);
-        when(userMapper.selectById(2L)).thenReturn(user(2L, "RUNNER"));
+        when(userMapper.selectForUpdate(2L)).thenReturn(user(2L, "RUNNER"));
         when(runnerEligibilityService.checkEligibilityForOrder(eq(2L), any(), any(), any()))
                 .thenReturn(new RunnerEligibilityVO(true, "", 1, 100, "AVAILABLE"));
         when(orderMapper.selectList(any())).thenReturn(List.of(ongoing));
@@ -329,6 +333,8 @@ class OrderServiceImplPermissionTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> service.acceptOrder(10L, request));
         org.junit.jupiter.api.Assertions.assertTrue(ex.getMessage().contains("1 公里内"));
         verify(orderMapper, never()).updateById(any());
+        verify(orderMapper, never()).transition(any(), any(), any());
+        verify(orderMapper, never()).markTimeout(any());
     }
 
     @Test
@@ -357,7 +363,11 @@ class OrderServiceImplPermissionTest {
     void complete_shouldNotifyRunnerButNotRequesterSelf() {
         when(orderMapper.selectById(12L)).thenReturn(order(12L, "DELIVERED", 1L, 2L));
         when(userMapper.selectById(1L)).thenReturn(user(1L, "STUDENT"));
-        when(userMapper.selectById(2L)).thenReturn(user(2L, "RUNNER"));
+        SysUser requester = user(1L, "STUDENT");
+        requester.setFrozenAmount(BigDecimal.valueOf(3));
+        when(userMapper.selectForUpdate(1L)).thenReturn(requester);
+        when(userMapper.selectForUpdate(2L)).thenReturn(user(2L, "RUNNER"));
+        when(orderMapper.transition(any(), eq("DELIVERED"), eq(2L))).thenReturn(1);
 
         OrderActionRequest request = new OrderActionRequest();
         request.setOperatorId(1L);
