@@ -997,14 +997,18 @@ async function submitActionProof() {
   const outcome = await runAction(order.id, async () => {
     if (mode === 'pickup') {
       await pickupOrder(order.id, operatorId, isHelp ? '开始处理服务' : '已取到物品')
-      await uploadProofs(order.id, 'PICKUP_PROOF', files)
     } else {
       await deliverOrder(order.id, operatorId, isHelp ? '服务已完成' : '已送达目的地')
-      await uploadProofs(order.id, 'DELIVERY_PROOF', files)
+    }
+    try {
+      await uploadProofs(order.id, mode === 'pickup' ? 'PICKUP_PROOF' : 'DELIVERY_PROOF', files)
+    } catch {
+      ElMessage.warning('订单状态已更新，部分凭证未上传成功，请核对订单附件，勿重复提交状态变更')
     }
     return order
   }, successMessage)
-  if (outcome.status === 'success') {
+  if ((outcome.status === 'success' || outcome.status === 'conflict')
+      && actionProofDialog.order?.id === order.id && actionProofDialog.mode === mode) {
     actionProofDialog.visible = false
   }
 }

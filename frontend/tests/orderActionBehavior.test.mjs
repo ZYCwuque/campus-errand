@@ -161,11 +161,11 @@ test('冲突时返回友好提示并刷新，解锁后可重试成功', async ()
 
 test('请求超时后释放订单锁并允许再次操作', async () => {
   let calls = 0
-  const guard = createOrderActionGuard({ timeoutMs: 25 })
+  const guard = createOrderActionGuard()
 
   const timeoutOutcome = await guard.run(5005, () => {
     calls += 1
-    return new Promise(() => {})
+    throw Object.assign(new Error('请求超时'), { code: 'ECONNABORTED' })
   })
 
   assert.equal(timeoutOutcome.status, 'timeout')
@@ -180,6 +180,24 @@ test('请求超时后释放订单锁并允许再次操作', async () => {
   assert.equal(retryOutcome.status, 'success')
   assert.equal(calls, 2)
   assert.equal(guard.isPending(5005), false)
+})
+
+test('确认框停留超过原先的 15 秒仍只允许提交一次', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const dialog = deferred()
+  const guard = createOrderActionGuard()
+  let calls = 0
+  const first = guard.run(50, async () => {
+    await dialog.promise
+    calls++
+  })
+  t.mock.timers.tick(20000)
+  await Promise.resolve()
+  assert.equal((await guard.run(50, () => calls++)).status, 'skipped')
+  dialog.resolve()
+  assert.equal((await first).status, 'success')
+  assert.equal(calls, 1)
+  assert.equal(guard.isPending(50), false)
 })
 
 test('普通业务异常也会解锁并允许重试', async () => {
@@ -217,6 +235,7 @@ test('冲突后刷新失败仍会解锁并可重试', async () => {
   assert.equal(conflictOutcome.status, 'conflict')
   assert.match(conflictOutcome.message, /刷新/)
   assert.match(conflictOutcome.message, /重试/)
+  assert.match(conflictOutcome.message, /自动刷新失败/)
   assert.equal(guard.isPending(7007), false)
 
   const retryOutcome = await guard.run(7007, async () => ({ id: 7007 }))

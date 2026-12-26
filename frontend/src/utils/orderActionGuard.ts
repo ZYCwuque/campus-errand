@@ -26,14 +26,9 @@ export interface OrderActionRefreshContext {
 }
 
 export interface OrderActionGuardOptions {
-  timeoutMs?: number
   onPendingChange?: (orderId: number, pending: boolean) => void
   refresh?: (context: OrderActionRefreshContext) => void | Promise<void>
   onConflict?: (context: OrderActionRefreshContext) => void
-}
-
-export interface OrderActionRunOptions {
-  timeoutMs?: number
 }
 
 /** 用户主动取消确认或定位失败时抛出，守卫静默解锁且不提示失败。 */
@@ -119,32 +114,7 @@ export function resolveOrderConflictMessage(error: unknown): string {
   return `${cleaned}，已刷新最新状态，请确认后重试`
 }
 
-function createTimeoutError(): Error & { code: string; isOrderActionTimeout: boolean } {
-  const error = new Error('请求超时，请稍后重试') as Error & { code: string; isOrderActionTimeout: boolean }
-  error.code = 'ORDER_ACTION_TIMEOUT'
-  error.isOrderActionTimeout = true
-  return error
-}
-
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return promise
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(createTimeoutError()), timeoutMs)
-    promise.then(
-      (value) => {
-        clearTimeout(timer)
-        resolve(value)
-      },
-      (error) => {
-        clearTimeout(timer)
-        reject(error)
-      },
-    )
-  })
-}
-
 export function createOrderActionGuard(options: OrderActionGuardOptions = {}) {
-  const defaultTimeoutMs = options.timeoutMs ?? 15000
   const pendingOrderIds = new Set<number>()
 
   function isPending(orderId: number | string): boolean {
@@ -154,7 +124,6 @@ export function createOrderActionGuard(options: OrderActionGuardOptions = {}) {
   async function run<T>(
     orderId: number,
     task: () => Promise<T> | T,
-    runOptions: OrderActionRunOptions = {},
   ): Promise<OrderActionOutcome<T>> {
     const key = Number(orderId)
     if (!Number.isFinite(key)) {
@@ -165,10 +134,10 @@ export function createOrderActionGuard(options: OrderActionGuardOptions = {}) {
     }
     // 同步占位：在第一个 await 之前完成检查与写入，保证连点时只有第一次能进入任务。
     pendingOrderIds.add(key)
-    const timeoutMs = runOptions.timeoutMs ?? defaultTimeoutMs
     try {
       options.onPendingChange?.(key, true)
-      const value = await withTimeout(Promise.resolve(task()), timeoutMs)
+      // 等待用户确认不计入网络超时。定位与 HTTP 请求各自限时，避免弹窗尚未关闭就解锁。
+      const value = await task()
       return { status: 'success', orderId: key, value, retryable: false }
     } catch (error) {
       if (isOrderActionCancelled(error)) {
@@ -178,13 +147,15 @@ export function createOrderActionGuard(options: OrderActionGuardOptions = {}) {
         return { status: 'timeout', orderId: key, error, message: '请求超时，已恢复操作，请检查订单状态后重试', retryable: true }
       }
       if (isOrderActionConflict(error)) {
-        const message = resolveOrderConflictMessage(error)
+        let message = resolveOrderConflictMessage(error)
         if (options.refresh) {
           try {
             await options.refresh({ orderId: key, error, message })
           } catch {
-            // 刷新失败不能阻塞解锁，否则该订单会一直停留在处理中。
+            message = '订单状态已变化，自动刷新失败，请手动刷新后重试'
           }
+        } else {
+          message = '订单状态已变化，请刷新后重试'
         }
         options.onConflict?.({ orderId: key, error, message })
         return { status: 'conflict', orderId: key, error, message, retryable: true }
